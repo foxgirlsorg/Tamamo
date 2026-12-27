@@ -48,12 +48,20 @@ var fileComments = map[string]string{
   action: allow | challenge | block
   difficulty: harder or easier check for this rule (0 = the usual one)
   enabled: false switches a rule off without deleting it
+  verify: true checks that a crawler named in the user agent really comes
+    from its addresses (see crawlers below); fakes don't get the rule
 A rule matches when all of its conditions match; within one condition
 any entry may match. Conditions: paths, user_agents, ips (or ranges),
 methods, hosts and headers ({Header-Name: pattern}).
 Patterns: * is a wildcard (*GPTBot*, /api/*); start with re: for a
 regular expression. Paths must match whole and are case-sensitive;
 hosts must match whole, user agents and headers anywhere, ignoring case.`,
+
+	"crawlers":          "How rules with verify: true recognise a fake crawler. The published\nlists of OpenAI, Anthropic, Perplexity, Google, Microsoft and Apple are\nbuilt in and fetched daily; reverse DNS covers other search engines.",
+	"crawlers.action":   "What a fake crawler gets: block or challenge.",
+	"crawlers.unlisted": "What a user agent on a verifying rule gets when nothing can check it:\nallow or challenge.",
+	"crawlers.dns_off":  "Crawlers that reverse DNS is not asked about, such as [Yandex].",
+	"crawlers.lists":    "Your changes to the lists, and lists of your own:\n  - {id: openai-gptbot, add: [192.0.2.0/24], remove: [], disabled: false}\n  - {id: monitor, name: Monitor, agents: [mymonitor], url: https://example.com/ips.txt}",
 
 	"page":                  "The checking page. Everything can be changed except the\n\"Protected by Tamamo\" line.",
 	"page.title":            "Browser tab title.",
@@ -107,6 +115,7 @@ List what this build contains with:  tamamo -modules`,
 	"admin.domains":       "Answer only on these host names, e.g. [admin.example.com]. Empty: any.",
 	"admin.username":      "The web UI login. Set it with  tamamo -set-login <username>  or the\nTAMAMO_ADMIN_USERNAME / TAMAMO_ADMIN_PASSWORD variables. When empty, the\nfirst person to open the web UI creates it.",
 	"admin.session_hours": "How long a web UI sign-in lasts, in hours.",
+	"admin.sso":           "Sign in to the web UI with an OpenID Connect provider as well. Set\nissuer, client_id, client_secret (or TAMAMO_OIDC_CLIENT_SECRET),\nredirect_url (the web UI's address + /api/sso/callback) and who may sign\nin: allowed_emails and/or allowed_domains. An empty issuer turns it off.",
 
 	"stats":               "Traffic statistics, kept in tamamo.db next to this file. Off by default:\nthey can only be viewed in the web UI (TAMAMO_ENABLE_API=true).",
 	"stats.store_ips":     "Keep visitor IPs in the statistics.",

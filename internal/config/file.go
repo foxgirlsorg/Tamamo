@@ -537,6 +537,11 @@ func MarshalConfigYAML(c *Config) ([]byte, error) {
 		addPair(root, sec.key, n)
 	}
 	addPair(root, "rules", rulesNode(c.Rules))
+	cn, err := encodeNode(c.Crawlers)
+	if err != nil {
+		return nil, err
+	}
+	addPair(root, "crawlers", cn)
 	pn, err := pageNode(&c.Page)
 	if err != nil {
 		return nil, err

@@ -76,6 +76,7 @@ type Server struct {
 	now     func() time.Time
 
 	bots       *checks.BotVerifier
+	crawlers   *checks.Crawlers
 	host       *modules.Host // runs the Go modules
 	checkMu    sync.Mutex
 	checkCache map[string]any // built-in checks by scope and settings
@@ -115,6 +116,7 @@ func New(mgr *config.Manager, st *stats.Stats, as *assets.Store) *Server {
 		dataDir = as.DataDir()
 	}
 	s.host = modules.NewHost(dataDir)
+	s.crawlers = checks.NewCrawlers(dataDir, s.bots)
 	s.proxies.server = s
 	mgr.Subscribe(func(*config.Config) {
 		s.proxies.reset()
@@ -137,6 +139,7 @@ func (s *Server) state() *derived {
 		mods: s.host.Apply(cfg),
 		core: s.buildChecks(cfg),
 	}
+	s.crawlers.Configure(cfg.Crawlers.Lists, cfg.NeedsCrawlers())
 	for _, p := range cfg.Server.TrustedProxies {
 		if pf, err := config.ParsePrefix(p); err == nil {
 			d.trusted = append(d.trusted, pf)
@@ -288,6 +291,18 @@ func (s *Server) decide(r *http.Request, method, uri string) *decision {
 			dc.ev.Rule = rule.Name
 			if rule.Difficulty > 0 {
 				difficulty = rule.Difficulty
+			}
+			if rule.Verify {
+				name, verdict, err := s.crawlers.Check(r.Context(), d.cfg.Crawlers.Lists, rr.UserAgent, ip, d.cfg.Crawlers.DNSOff...)
+				switch {
+				case err != nil:
+					slog.Warn("verified crawlers: lookup failed", "bot", name, "ip", ip, "err", err)
+					action, dc.ev.Rule = config.ActionChallenge, "could not verify "+name
+				case verdict == checks.Fake:
+					action, dc.ev.Rule = d.cfg.Crawlers.Action, "fake "+name
+				case name == "" && rr.UserAgent != "" && d.cfg.Crawlers.Unlisted == config.ActionChallenge:
+					action = config.ActionChallenge
+				}
 			}
 		}
 	}

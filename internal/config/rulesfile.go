@@ -80,6 +80,9 @@ func ruleNode(r *Rule) *yaml.Node {
 	if !r.Enabled {
 		addPair(m, "enabled", boolNode(false))
 	}
+	if r.Verify {
+		addPair(m, "verify", boolNode(true))
+	}
 	for _, f := range []struct {
 		key  string
 		list []string
@@ -345,6 +348,8 @@ func parseRule(n *yaml.Node) (Rule, error) {
 			r.Note, err = scalar(v, "note")
 		case "enabled":
 			r.Enabled, err = boolValue(v, "enabled")
+		case "verify":
+			r.Verify, err = boolValue(v, "verify")
 		case "action":
 			r.Action, err = parseAction(v)
 			hasAction = true

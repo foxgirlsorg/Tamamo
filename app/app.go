@@ -125,6 +125,7 @@ func run(dataDir string) error {
 	errc := make(chan error, 2)
 
 	handler := server.New(mgr, st, as)
+	go handler.Crawlers().Run(ctx)
 	defer handler.Close() // stops the modules' background work
 	mainSrv := &http.Server{
 		Addr:              cfg.Server.Listen,
@@ -168,6 +169,7 @@ func run(dataDir string) error {
 				Stats:              st,
 				Assets:             as,
 				Modules:            handler.Modules(),
+				Crawlers:           handler.Crawlers(),
 				Version:            Version,
 				RunningListen:      cfg.Server.Listen,
 				RunningAdminListen: cfg.Admin.Listen,
@@ -184,7 +186,7 @@ func run(dataDir string) error {
 			}
 		}()
 		slog.Info("admin API is listening (the optional web UI container connects here)", "url", displayURL(cfg.Admin.Listen))
-		if cfg.Admin.Username == "" || cfg.Admin.PasswordHash == "" {
+		if !cfg.Admin.SSO.Enabled() && (cfg.Admin.Username == "" || cfg.Admin.PasswordHash == "") {
 			slog.Warn("************************************************************")
 			slog.Warn("No admin login is set up yet. The FIRST person to open the web UI will be asked to create it.",
 				"url", displayURL(cfg.Admin.Listen))

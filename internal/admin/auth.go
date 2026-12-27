@@ -112,6 +112,10 @@ func validateCredentials(username, password string) error {
 type session struct {
 	username string
 	expires  time.Time
+	// From single sign-on; empty for password logins.
+	name        string
+	picture     []byte
+	pictureType string
 }
 
 type sessions struct {
@@ -122,6 +126,10 @@ type sessions struct {
 func newSessions() *sessions { return &sessions{m: map[string]*session{}} }
 
 func (s *sessions) create(username string, ttl time.Duration) string {
+	return s.add(session{username: username}, ttl)
+}
+
+func (s *sessions) add(v session, ttl time.Duration) string {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
@@ -135,7 +143,8 @@ func (s *sessions) create(username string, ttl time.Duration) string {
 			delete(s.m, k)
 		}
 	}
-	s.m[tok] = &session{username: username, expires: now.Add(ttl)}
+	v.expires = now.Add(ttl)
+	s.m[tok] = &v
 	return tok
 }
 

@@ -20,7 +20,8 @@ type bot struct {
 
 var knownBots = []bot{
 	{"Googlebot", []string{"googlebot", "adsbot-google", "mediapartners-google", "google-inspectiontool", "googleother", "storebot-google"}, []string{"googlebot.com", "google.com"}},
-	{"Bingbot", []string{"bingbot", "adidxbot", "msnbot"}, []string{"search.msn.com"}},
+	{"AdIdxBot", []string{"adidxbot"}, []string{"search.msn.com"}},
+	{"Bingbot", []string{"bingbot", "msnbot"}, []string{"search.msn.com"}},
 	{"Yandex", []string{"yandex.com/bots"}, []string{"yandex.ru", "yandex.net", "yandex.com"}},
 	{"Baiduspider", []string{"baiduspider"}, []string{"baidu.com", "baidu.jp"}},
 	{"Applebot", []string{"applebot"}, []string{"applebot.apple.com"}},

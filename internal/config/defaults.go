@@ -1,5 +1,7 @@
 package config
 
+import "github.com/foxgirlsorg/tamamo/internal/checks"
+
 // Defaults returns a working configuration for a fresh install.
 func Defaults() *Config {
 	return &Config{
@@ -38,8 +40,9 @@ func Defaults() *Config {
 			},
 			Webhooks: []Webhook{},
 		},
-		Rules: DefaultRules(),
-		Page:  DefaultPage(),
+		Rules:    DefaultRules(),
+		Crawlers: Crawlers{Action: ActionBlock, Lists: []checks.ListEdit{}, Unlisted: ActionAllow, DNSOff: []string{}},
+		Page:     DefaultPage(),
 		Admin: AdminConfig{
 			Listen:         ":8081",
 			TrustedProxies: []string{},

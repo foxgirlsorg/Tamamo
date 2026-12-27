@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/foxgirlsorg/tamamo/internal/assets"
+	"github.com/foxgirlsorg/tamamo/internal/checks"
 	"github.com/foxgirlsorg/tamamo/internal/config"
 	"github.com/foxgirlsorg/tamamo/internal/modules"
 	"github.com/foxgirlsorg/tamamo/internal/stats"
@@ -28,7 +29,9 @@ type Options struct {
 	Stats  *stats.Stats
 	Assets *assets.Store
 	// Modules runs the Go modules (the server's host). Nil = none running.
-	Modules            *modules.Host
+	Modules *modules.Host
+	// Crawlers holds the crawler address lists (the server's). Nil = none.
+	Crawlers           *checks.Crawlers
 	Version            string
 	RunningListen      string
 	RunningAdminListen string
@@ -57,10 +60,14 @@ type handler struct {
 	sessions *sessions
 	limiter  *limiter
 	setupMu  sync.Mutex
+	sso      ssoFlows
 }
 
 // New returns the admin API handler.
 func New(o Options) http.Handler {
+	if o.Crawlers == nil {
+		o.Crawlers = checks.NewCrawlers("", checks.NewBotVerifier(nil))
+	}
 	h := &handler{o: o, mux: http.NewServeMux(), sessions: newSessions(), limiter: newLimiter()}
 	m := h.mux
 
@@ -69,6 +76,13 @@ func New(o Options) http.Handler {
 	m.HandleFunc("POST /api/setup", h.setup)
 	m.HandleFunc("POST /api/login", h.login)
 	m.HandleFunc("POST /api/logout", h.logout)
+	// sso.go: single sign-on.
+	m.HandleFunc("GET /api/sso/start", h.ssoStart)
+	m.HandleFunc("GET /api/sso/callback", h.ssoCallback)
+	m.HandleFunc("GET /api/me/picture", h.auth(h.picture))
+	// crawlers_api.go: the crawler address lists.
+	m.HandleFunc("GET /api/crawlers", h.auth(h.getCrawlers))
+	m.HandleFunc("POST /api/crawlers/refresh", h.auth(h.refreshCrawlers))
 
 	m.HandleFunc("GET /api/config", h.auth(h.getConfig))
 	m.HandleFunc("PUT /api/config", h.auth(h.putConfig))

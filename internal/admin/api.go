@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/foxgirlsorg/tamamo/internal/assets"
+	"github.com/foxgirlsorg/tamamo/internal/checks"
 	"github.com/foxgirlsorg/tamamo/internal/config"
 	chpage "github.com/foxgirlsorg/tamamo/internal/page"
 	"github.com/foxgirlsorg/tamamo/internal/server"
@@ -23,6 +24,11 @@ import (
 // ---- state, setup, login ----------------------------------------------------
 
 func (h *handler) setupRequired() bool {
+	// With single sign-on set up, a stranger must not be able to claim a
+	// password login.
+	if sso := h.o.Config.Get().Admin.SSO; sso.Enabled() {
+		return false
+	}
 	st := h.o.Config.Stored()
 	return st.Admin.Username == "" || st.Admin.PasswordHash == ""
 }
@@ -40,9 +46,15 @@ func (h *handler) state(w http.ResponseWriter, r *http.Request) {
 		"restart_required": false,
 		"admin_listen":     "",
 		"listen":           "",
+		"sso":              map[string]any{"enabled": eff.Admin.SSO.Enabled(), "label": eff.Admin.SSO.Label},
+		"name":             "",
+		"has_picture":      false,
 	}
 	if authed {
 		out["username"] = s.username
+		if v, ok := h.sessions.get(s.token); ok {
+			out["name"], out["has_picture"] = v.name, len(v.picture) > 0
+		}
 		out["restart_required"] = restart
 		out["admin_listen"] = eff.Admin.Listen
 		out["listen"] = eff.Server.Listen
@@ -157,6 +169,8 @@ func (h *handler) configResponse() map[string]any {
 		"effective": h.o.Config.Get().Public(),
 		"locked":    h.o.Config.Locked(),
 		"uploads":   uploads,
+		// The secret itself is never sent.
+		"sso_secret_set": h.o.Config.Get().Admin.SSO.ClientSecret != "",
 		"defaults": map[string]any{
 			"rules":   config.DefaultRules(),
 			"page":    config.DefaultPage(),
@@ -176,7 +190,11 @@ func (h *handler) putConfig(w http.ResponseWriter, r *http.Request, _ ctxSession
 	}
 	merge := func(c *config.Config) {
 		secret, user, hash, enabled := c.Secret, c.Admin.Username, c.Admin.PasswordHash, c.Admin.Enabled
+		ssoSecret := c.Admin.SSO.ClientSecret
 		*c = *in.Clone()
+		if c.Admin.SSO.ClientSecret == "" {
+			c.Admin.SSO.ClientSecret = ssoSecret
+		}
 		c.Secret, c.Admin.Username, c.Admin.PasswordHash = secret, user, hash
 		// Whether the admin API runs is decided by TAMAMO_ENABLE_API, not the file.
 		c.Admin.Enabled = enabled
@@ -427,6 +445,9 @@ type testRequest struct {
 	UserAgent string            `json:"user_agent"`
 	IP        string            `json:"ip"`
 	Headers   map[string]string `json:"headers"`
+	// Unsaved settings to test instead of the saved ones.
+	Rules    *[]config.Rule   `json:"rules"`
+	Crawlers *config.Crawlers `json:"crawlers"`
 }
 
 type testRule struct {
@@ -471,7 +492,18 @@ func (h *handler) testRule(w http.ResponseWriter, r *http.Request, _ ctxSession)
 		rr.Header.Set("User-Agent", req.UserAgent)
 	}
 	site := h.o.Config.ForHost(rr.Host)
-	rule := site.Rules.Match(rr)
+	rules, crawlers := site.Rules, h.o.Config.Get().Crawlers
+	if req.Crawlers != nil {
+		crawlers = *req.Crawlers
+	}
+	if req.Rules != nil {
+		var err error
+		if rules, err = config.CompileRules(*req.Rules); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	rule := rules.Match(rr)
 	prot := site.Protection
 
 	out := map[string]any{"rule": nil, "site": map[string]string{"id": site.ID, "name": site.Name}}
@@ -484,6 +516,26 @@ func (h *handler) testRule(w http.ResponseWriter, r *http.Request, _ ctxSession)
 		reason = fmt.Sprintf("Rule %q is the first enabled rule of %s that matches.", rule.Name, site.Name)
 		if rule.Difficulty > 0 {
 			difficulty = rule.Difficulty
+		}
+	}
+	if rule != nil && rule.Verify && prot.Enabled {
+		name, verdict, err := h.o.Crawlers.Check(r.Context(), crawlers.Lists, rr.UserAgent, rr.IP, crawlers.DNSOff...)
+		if name != "" {
+			out["verification"] = map[string]string{"crawler": name, "verdict": verdict.String()}
+		}
+		switch {
+		case err == nil && name == "" && rr.UserAgent != "" && crawlers.Unlisted == config.ActionChallenge:
+			action = config.ActionChallenge
+			reason = fmt.Sprintf("Rule %q matches, but nothing can verify this crawler, so the visitor is checked.", rule.Name)
+		case err != nil:
+			action = config.ActionChallenge
+			reason = fmt.Sprintf("Rule %q matches, but DNS could not confirm %s, so the visitor is checked.", rule.Name, name)
+		case verdict == checks.Fake:
+			action = crawlers.Action
+			if action == "" {
+				action = config.ActionBlock
+			}
+			reason = fmt.Sprintf("Rule %q matches, but the address does not belong to %s.", rule.Name, name)
 		}
 	}
 	if !prot.Enabled {

@@ -39,8 +39,10 @@ type Config struct {
 	// default site and to every site that doesn't override them.
 	Protection Protection `json:"protection" yaml:"protection"`
 	Rules      []Rule     `json:"rules" yaml:"rules"`
-	Page       Page       `json:"page" yaml:"page"`
-	Sites      []Site     `json:"sites" yaml:"sites"`
+	// Crawlers holds the address lists that rules with verify check against.
+	Crawlers Crawlers `json:"crawlers" yaml:"crawlers"`
+	Page     Page     `json:"page" yaml:"page"`
+	Sites    []Site   `json:"sites" yaml:"sites"`
 	// Modules switch on the Go modules compiled into this build. See
 	// modules.go and the module package.
 	Modules []ModuleConfig `json:"modules" yaml:"modules"`
@@ -203,6 +205,9 @@ type Rule struct {
 	Difficulty int    `json:"difficulty" yaml:"difficulty"`
 	Match      Match  `json:"match" yaml:"match"`
 	Note       string `json:"note" yaml:"note"`
+	// Verify applies the rule to a crawler named in the user agent only when
+	// it connects from that crawler's addresses. See Crawlers.
+	Verify bool `json:"verify" yaml:"verify"`
 }
 
 type StateText struct {
@@ -319,6 +324,7 @@ type AdminConfig struct {
 	Username       string   `json:"username" yaml:"username"`
 	PasswordHash   string   `json:"password_hash,omitempty" yaml:"password_hash,omitempty"`
 	SessionHours   int      `json:"session_hours" yaml:"session_hours"`
+	SSO            SSO      `json:"sso" yaml:"sso"`
 }
 
 type StatsConfig struct {
@@ -340,6 +346,7 @@ func (c *Config) Public() *Config {
 	out := c.Clone()
 	out.Secret = ""
 	out.Admin.PasswordHash = ""
+	out.Admin.SSO.ClientSecret = ""
 	return out
 }
 
@@ -437,7 +444,14 @@ func (c *Config) Validate() error {
 		return err
 	}
 
+	if err := validateCrawlers(&c.Crawlers); err != nil {
+		return err
+	}
+
 	a := &c.Admin
+	if err := validateSSO(&a.SSO); err != nil {
+		return err
+	}
 	if a.Listen == "" {
 		a.Listen = ":8081"
 	}
@@ -1063,6 +1077,7 @@ var envOverrides = []struct{ env, key string }{
 	// The admin login itself is written by cmd/tamamo (it needs hashing);
 	// the lock only stops the web UI from changing it.
 	{"TAMAMO_ADMIN_USERNAME", "admin.login"},
+	{"TAMAMO_OIDC_CLIENT_SECRET", "admin.sso.client_secret"},
 }
 
 func (m *Manager) applyEnv(c *Config) {
@@ -1084,6 +1099,9 @@ func (m *Manager) applyEnv(c *Config) {
 	}
 	if v := os.Getenv("TAMAMO_ADMIN_TRUSTED_PROXIES"); v != "" {
 		c.Admin.TrustedProxies = strings.Split(v, ",")
+	}
+	if v := os.Getenv("TAMAMO_OIDC_CLIENT_SECRET"); v != "" {
+		c.Admin.SSO.ClientSecret = v
 	}
 }
 

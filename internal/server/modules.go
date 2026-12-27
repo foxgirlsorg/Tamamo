@@ -45,6 +45,9 @@ type siteHook struct {
 // Modules returns the host that runs this server's modules.
 func (s *Server) Modules() *modules.Host { return s.host }
 
+// Crawlers returns the verifier and the address lists this server uses.
+func (s *Server) Crawlers() *checks.Crawlers { return s.crawlers }
+
 // Close stops the modules' background work.
 func (s *Server) Close() { s.host.Close() }
 
