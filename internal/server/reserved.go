@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"log/slog"
 	"mime"
 	"net/http"
 	"path"
@@ -153,6 +154,10 @@ type verifyRequest struct {
 	Nonce     flexString `json:"nonce"`
 	ElapsedMs float64    `json:"elapsed_ms"`
 	Redirect  string     `json:"redirect"`
+	// Browser is the report for a browser check.
+	Browser *core.BrowserReport `json:"browser"`
+	// Trusted answers the checkbox step: a real click, not a script's.
+	Trusted bool `json:"trusted"`
 }
 
 // flexString accepts a JSON string or a JSON number (the solver may send the
@@ -258,17 +263,65 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 		fail("challenge_wrong_client")
 		return
 	}
-	if c.D < 1 {
+	pow, browser := core.HasPoW(c.T), core.HasBrowser(c.T)
+	if (!pow && !browser) || (pow && c.D < 1) || (c.C && !browser) {
 		fail("challenge_invalid")
 		return
 	}
-	if _, ok := core.CheckPoW(c.R, string(req.Nonce), c.D); !ok {
-		fail("proof_wrong")
-		return
+	if c.D > 0 {
+		if _, ok := core.CheckPoW(c.R, string(req.Nonce), c.D); !ok {
+			fail("proof_wrong")
+			return
+		}
+		// Only solved puzzles are remembered. A challenge without one is
+		// free to fetch, so remembering those would let anyone fill the
+		// list; they are safe to use twice, see the expiry below.
+		if !s.used.claim(c.R, c.E, now) {
+			fail("challenge_used")
+			return
+		}
 	}
-	if !s.used.claim(c.R, c.E, now) {
-		fail("challenge_used")
-		return
+	switch {
+	case c.C:
+		if !req.Trusted {
+			ev.Rule = "browser check: scripted click"
+			fail("browser_failed")
+			return
+		}
+	case browser:
+		if req.Browser == nil || !core.NewLayoutTask(c.R).Check(req.Browser.Layout) {
+			ev.Rule = "browser check: wrong layout"
+			fail("browser_failed")
+			return
+		}
+		failures, challenges := 0, 0
+		if !d.trustedProxy(ip) {
+			failures, challenges = s.fails.count(ip, now), s.asks.count(ip, now)
+		}
+		verdict, reason := core.ScoreBrowser(*req.Browser, core.BrowserRequest{
+			UserAgent:      r.UserAgent(),
+			AcceptLanguage: r.Header.Get("Accept-Language"),
+			SecFetchSite:   r.Header.Get("Sec-Fetch-Site"),
+			SecCHUA:        r.Header.Get("Sec-CH-UA"),
+			HTTPS:          isHTTPS(r),
+			Failures:       failures,
+			Challenges:     challenges,
+		})
+		switch verdict {
+		case core.BrowserRefuse:
+			ev.Rule = "browser check: " + reason
+			fail("browser_failed")
+			return
+		case core.BrowserConfirm:
+			slog.Debug("browser check: asking for the checkbox", "ip", ip, "why", reason)
+			next := s.newChallenge(site, c.T, c.D, bind)
+			next.C = true
+			next.D = confirmDifficulty(max(c.D, p.Difficulty))
+			writeJSON(w, r, http.StatusOK, map[string]any{"ok": false, "confirm": map[string]any{
+				"token": d.chal.Sign(next), "random": next.R, "difficulty": next.D,
+			}})
+			return
+		}
 	}
 
 	pass := core.PassClaims{
@@ -277,19 +330,35 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 		I: now.Unix(),
 		B: bind,
 		S: site.ID,
+		T: c.T,
+	}
+	if !pow {
+		// A challenge that isn't remembered could be redeemed again, so its
+		// pass runs from when it was issued: a second one gains nothing.
+		pass.D = 0
+		pass.E = time.Unix(c.I, 0).Add(time.Duration(p.PassHours) * time.Hour).Unix()
+	}
+	maxAge := int(pass.E - now.Unix())
+	if maxAge <= 0 {
+		fail("challenge_expired")
+		return
 	}
 	cookie := &http.Cookie{
 		Name:     p.CookieName,
 		Value:    d.pass.Sign(pass),
 		Path:     "/",
 		Domain:   p.CookieDomain,
-		MaxAge:   p.PassHours * 3600,
+		MaxAge:   maxAge,
 		Expires:  time.Unix(pass.E, 0),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		Secure:   isHTTPS(r),
 	}
-	http.SetCookie(w, cookie)
+	// A check finished in an old tab must not replace a stronger pass.
+	held, ok := heldPass(d, site, bind, r, now.Unix())
+	if !ok || pass.Satisfies(held.T, held.D) || !held.Satisfies(pass.T, pass.D) {
+		http.SetCookie(w, cookie)
+	}
 
 	// Clamp before converting: out-of-range float->int conversions are
 	// implementation-defined.
@@ -303,6 +372,16 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 	ev.SolveMs = ms
 	s.record(ev)
 	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true, "redirect": redirect})
+}
+
+// confirmDifficulty is the puzzle that comes with the checkbox: one level
+// harder than usual, but never so hard that a phone needs minutes.
+func confirmDifficulty(usual int) int {
+	return max(usual, min(usual+1, 5))
+}
+
+func isHTTPS(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 // label returns the page label id (a config.Labels JSON name) of site in the
@@ -333,21 +412,12 @@ func (s *Server) servePass(w http.ResponseWriter, r *http.Request) {
 	ip := core.ClientIP(r, d.cfg.Server.IPSource, d.trusted)
 	bind := core.BindHash(ip, r.UserAgent(), p.BindIP, p.BindUserAgent)
 	now := s.now()
-	var best *core.PassClaims
-	for _, c := range r.CookiesNamed(p.CookieName) {
-		var pc core.PassClaims
-		if d.pass.Verify(c.Value, &pc) != nil || pc.X || pc.E <= now.Unix() || pc.S != site.ID || pc.B != bind {
-			continue
-		}
-		if best == nil || pc.D > best.D {
-			best = &pc
-		}
-	}
-	if best == nil {
+	best, ok := heldPass(d, site, bind, r, now.Unix())
+	if !ok {
 		writeJSON(w, r, http.StatusUnauthorized, map[string]string{"error": "challenge_required"})
 		return
 	}
 	exp := min(best.E, now.Add(passCopyMinutes*time.Minute).Unix())
-	token := d.pass.Sign(core.PassClaims{D: best.D, E: exp, I: now.Unix(), B: bind, S: site.ID, X: true})
+	token := d.pass.Sign(core.PassClaims{D: best.D, E: exp, I: now.Unix(), B: bind, S: site.ID, T: best.T, X: true})
 	writeJSON(w, r, http.StatusOK, map[string]any{"token": token, "expires": exp, "header": PassHeader})
 }

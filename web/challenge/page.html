@@ -168,6 +168,9 @@ body[data-align=left] .tm-actions{justify-content:flex-start}
 .tm-btn:hover{filter:brightness(.93)}
 .tm-btn:active{transform:translateY(1px)}
 a:focus-visible,button:focus-visible{outline:3px solid var(--tm-accent);outline-offset:3px}
+.tm-confirm{display:inline-flex;align-items:center;gap:.75rem;margin-top:1.75rem;min-height:56px;padding:.75rem 1.25rem;border:1px solid var(--tm-border);border-radius:var(--tm-inner-radius);background:var(--tm-bg);color:var(--tm-text);font-weight:600;cursor:pointer}
+.tm-confirm input{width:24px;height:24px;margin:0;flex:none;accent-color:var(--tm-accent);cursor:pointer}
+.tm-confirm input:focus-visible{outline:3px solid var(--tm-accent);outline-offset:3px}
 .tm-noscript{margin:1.5rem 0 0;padding:.875rem 1rem;border:1px solid var(--tm-border);border-radius:var(--tm-inner-radius);background:var(--tm-bg);color:var(--tm-text);font-size:.9375rem;line-height:1.55;text-align:left}
 .tm-footer-text{position:relative;z-index:1;margin:0;padding:12px 20px 0;font-size:.875rem;line-height:1.5;color:var(--tm-muted);text-align:center}
 body[data-credit=left] .tm-footer-text{text-align:left}
@@ -232,14 +235,15 @@ html::before,html::after,body::before,body::after{content:none !important;displa
 {{- else if eq .P.Progress "spinner"}}
 <div class="tm-spinner" id="tm-progress" role="progressbar" aria-labelledby="tm-heading"></div>
 {{- end}}
-{{if or .P.ShowDifficulty .P.ShowHashRate .P.ShowElapsed (and .P.ShowPercent (ne .P.Progress "ring"))}}<dl class="tm-stats" id="tm-stats">
-{{- if .P.ShowDifficulty}}<div class="tm-stat"><dt>{{.Labels.Difficulty}}</dt><dd id="tm-s-difficulty">{{.Difficulty}}</dd></div>{{end}}
-{{- if .P.ShowHashRate}}<div class="tm-stat"><dt>{{.Labels.Speed}}</dt><dd id="tm-s-rate">&ndash;</dd></div>{{end}}
+{{$diff := and .PoW .P.ShowDifficulty}}{{$rate := and .PoW .P.ShowHashRate}}{{if or $diff $rate .P.ShowElapsed (and .P.ShowPercent (ne .P.Progress "ring"))}}<dl class="tm-stats" id="tm-stats">
+{{- if $diff}}<div class="tm-stat"><dt>{{.Labels.Difficulty}}</dt><dd id="tm-s-difficulty">{{.Difficulty}}</dd></div>{{end}}
+{{- if $rate}}<div class="tm-stat"><dt>{{.Labels.Speed}}</dt><dd id="tm-s-rate">&ndash;</dd></div>{{end}}
 {{- if .P.ShowElapsed}}<div class="tm-stat"><dt>{{.Labels.Time}}</dt><dd id="tm-s-elapsed">0.0 {{.Labels.Seconds}}</dd></div>{{end}}
 {{- if and .P.ShowPercent (ne .P.Progress "ring")}}<div class="tm-stat"><dt>{{.Labels.Progress}}</dt><dd id="tm-s-percent">{{if eq .State "success"}}100%{{else}}0%{{end}}</dd></div>{{end -}}
 </dl>{{end}}
 </div>
-<div class="tm-actions" id="tm-actions"{{if not (or (eq .State "error") (and (eq .State "success") (not .P.AutoRedirect)))}} hidden{{end}}>
+{{if .BrowserURL}}<label class="tm-confirm" id="tm-confirm" hidden><input type="checkbox" id="tm-confirm-box"><span>{{.Labels.ConfirmLabel}}</span></label>
+{{end}}<div class="tm-actions" id="tm-actions"{{if not (or (eq .State "error") (and (eq .State "success") (not .P.AutoRedirect)))}} hidden{{end}}>
 <a class="tm-btn" id="tm-retry" href=""{{if ne .State "error"}} hidden{{end}}>{{.P.RetryLabel}}</a>
 <a class="tm-btn" id="tm-continue" href="{{.Continue}}"{{if not (and (eq .State "success") (not .P.AutoRedirect))}} hidden{{end}}>{{.P.ContinueLabel}}</a>
 </div>
@@ -250,7 +254,8 @@ html::before,html::after,body::before,body::after{content:none !important;displa
 </main>
 {{with .P.FooterText}}<p class="tm-footer-text">{{.}}</p>
 {{end}}<script type="application/json" id="tm-data">{{.Script}}</script>
-<script src="{{.SolverURL}}" defer></script>
+{{with .BrowserURL}}<script src="{{.}}" defer></script>
+{{end}}<script src="{{.SolverURL}}" defer></script>
 {{range .Modules}}{{if .Body}}<div class="tm-module" data-module="{{.Name}}">{{.Body}}</div>
 {{end}}{{end}}<footer class="tm-credit" style="{{.CreditCSS}}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false" style="display:block !important;width:14px !important;height:14px !important"><path fill="currentColor" d="M8 1.2 2.5 3.3v4.1c0 3.3 2.3 6.2 5.5 7.4 3.2-1.2 5.5-4.1 5.5-7.4V3.3L8 1.2Zm-.9 9.6L4.6 8.3l1-1 1.5 1.5 3.3-3.3 1 1-4.3 4.3Z"/></svg><span style="display:inline !important;visibility:visible !important;opacity:1 !important;font-size:inherit !important;color:inherit !important">Protected by <strong style="display:inline !important;font-weight:700 !important;color:inherit !important;font-size:inherit !important">Tamamo</strong></span>{{if .ArtCredit}}<span class="tm-art"><span class="tm-art-sep" aria-hidden="true">&middot;</span>Art by <a href="https://t.me/KiwiCR2" target="_blank" rel="noopener noreferrer">Kiwi CR2</a></span>{{end}}</footer>
 </body>

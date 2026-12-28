@@ -49,7 +49,7 @@ func (u *usedSet) sweep(now time.Time) {
 	u.lastSweep = now
 }
 
-// failLimiter counts failed verifications per client network in fixed
+// failLimiter counts failed verifications (or other events) per client network in fixed
 // one-minute windows. Only clients that failed during the current minute are
 // kept, and the map is capped.
 type failLimiter struct {
@@ -91,6 +91,18 @@ func (f *failLimiter) allowed(ip netip.Addr, max int, now time.Time) bool {
 	defer f.mu.Unlock()
 	f.roll(now)
 	return f.m[limiterKey(ip)] < max
+}
+
+// count returns how many events ip had in the current minute, 0 when the
+// address is unknown (all such clients would share one count).
+func (f *failLimiter) count(ip netip.Addr, now time.Time) int {
+	if !ip.IsValid() {
+		return 0
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.roll(now)
+	return f.m[limiterKey(ip)]
 }
 
 // fail records a failed attempt.

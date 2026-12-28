@@ -112,6 +112,9 @@ type Request struct {
 type Decision struct {
 	// Action is "" (no opinion), "allow", "challenge" or "block".
 	Action string `json:"action"`
+	// Challenge is what a "challenge" asks for: "pow", "browser" or
+	// "pow+browser"; "" means the site's default.
+	Challenge string `json:"challenge"`
 	// Difficulty is the proof-of-work difficulty for "challenge" (1-8);
 	// 0 means the site's default.
 	Difficulty int `json:"difficulty"`
@@ -135,8 +138,8 @@ const (
 	EventAllow     = "allow"     // a rule, a module or the default let it through
 	EventChallenge = "challenge" // the checking page was served
 	EventBlock     = "block"     // the request was refused
-	EventSolve     = "solve"     // a proof of work was accepted
-	EventFail      = "fail"      // a proof of work was rejected
+	EventSolve     = "solve"     // a check was passed
+	EventFail      = "fail"      // a check was failed
 )
 
 // Event is one thing Tamamo did with a request.

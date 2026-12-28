@@ -11,21 +11,27 @@ import (
 // ChallengeClaims is the payload of a signed challenge token handed to the
 // browser together with the challenge page.
 type ChallengeClaims struct {
-	R string `json:"r"` // random challenge string
-	D int    `json:"d"` // difficulty: number of leading zero hex digits
-	E int64  `json:"e"` // expiry, unix seconds
-	B string `json:"b"` // client binding, see BindHash
-	S string `json:"s"` // site ID the challenge was issued for
+	R string `json:"r"`           // random challenge string
+	D int    `json:"d"`           // difficulty: number of leading zero hex digits; 0 = no puzzle
+	E int64  `json:"e"`           // expiry, unix seconds
+	B string `json:"b"`           // client binding, see BindHash
+	S string `json:"s"`           // site ID the challenge was issued for
+	T string `json:"t,omitempty"` // what to prove, see ParseChallenge; "" = pow
+	I int64  `json:"i,omitempty"` // issued at, unix seconds
+	// C marks the second step of a browser check: the visitor looked
+	// suspicious and has to tick the box.
+	C bool `json:"c,omitempty"`
 }
 
 // PassClaims is the payload of the visitor pass cookie issued after a
-// successful proof of work.
+// passed check.
 type PassClaims struct {
-	D int    `json:"d"` // difficulty that was solved
-	E int64  `json:"e"` // expiry, unix seconds
-	I int64  `json:"i"` // issued at, unix seconds
-	B string `json:"b"` // client binding, see BindHash
-	S string `json:"s"` // site ID the pass is valid for
+	D int    `json:"d"`           // difficulty that was solved; 0 = no puzzle
+	E int64  `json:"e"`           // expiry, unix seconds
+	I int64  `json:"i"`           // issued at, unix seconds
+	B string `json:"b"`           // client binding, see BindHash
+	S string `json:"s"`           // site ID the pass is valid for
+	T string `json:"t,omitempty"` // what was proven, see ParseChallenge; "" = pow
 	// X marks a pass handed to the page's script for another site
 	// (/.tamamo/api/pass). It is only accepted in the X-Tamamo-Pass header
 	// of a site that trusts S, never as a cookie.

@@ -3,6 +3,8 @@
 package page
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"html/template"
 	"io"
@@ -10,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/foxgirlsorg/tamamo/internal/config"
+	"github.com/foxgirlsorg/tamamo/internal/core"
 	"github.com/foxgirlsorg/tamamo/web"
 )
 
@@ -20,6 +23,7 @@ type Data struct {
 	Preview    bool
 	Token      string
 	Random     string
+	Challenge  string // what to pass, see core.ParseChallenge; "" = pow
 	Difficulty int
 	Redirect   string
 	VerifyURL  string            // e.g. "/.tamamo/api/verify"
@@ -112,6 +116,17 @@ func load() (*template.Template, error) {
 	return tmpl, tmplErr
 }
 
+// scriptVersion is a query string that changes with the page's scripts. They
+// are cached for an hour, and an old script can't run a newer kind of check.
+var scriptVersion = sync.OnceValue(func() string {
+	h := sha256.New()
+	for _, f := range []string{"solver.js", "worker.js", "browser.js"} {
+		b, _ := web.FS.ReadFile("challenge/" + f)
+		h.Write(b)
+	}
+	return "?v=" + hex.EncodeToString(h.Sum(nil))[:10]
+})
+
 var fontStacks = map[string]string{
 	"system":  `system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif`,
 	"serif":   `ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, "Noto Serif", serif`,
@@ -131,6 +146,8 @@ type script struct {
 	Host           string               `json:"host"`
 	Token          string               `json:"token"`
 	Random         string               `json:"random"`
+	Challenge      string               `json:"challenge"`
+	Layout         *core.LayoutTask     `json:"layout,omitempty"` // for the browser check
 	Difficulty     int                  `json:"difficulty"`
 	Redirect       string               `json:"redirect"`
 	VerifyURL      string               `json:"verify_url"`
@@ -166,6 +183,8 @@ type view struct {
 	Mascot     string // current state's mascot URL ("" = no mascot)
 	Continue   string
 	SolverURL  string
+	BrowserURL string // script of the browser check ("" = not needed)
+	PoW        bool   // the check includes the puzzle
 	Difficulty int
 	CreditCSS  template.CSS
 	ArtCredit  bool // show the mascot art credit line
@@ -269,7 +288,7 @@ func Render(w io.Writer, p *config.Page, d Data) error {
 		Favicon:    d.Images["favicon"],
 		Mascot:     images[state],
 		Continue:   redirect,
-		SolverURL:  static + "/solver.js",
+		SolverURL:  static + "/solver.js" + scriptVersion(),
 		Difficulty: diff,
 		CreditCSS:  template.CSS(creditCSS(p)),
 		ArtCredit:  d.MascotCredit && p.MascotShow,
@@ -278,7 +297,7 @@ func Render(w io.Writer, p *config.Page, d Data) error {
 		Script: script{
 			State: state, Preview: d.Preview, Host: host,
 			Token: d.Token, Random: d.Random, Difficulty: diff, Redirect: redirect,
-			VerifyURL: verify, WorkerURL: static + "/worker.js",
+			VerifyURL: verify, WorkerURL: static + "/worker.js" + scriptVersion(),
 			Texts: texts, Images: images,
 			RetryLabel: p.RetryLabel, ContinueLabel: p.ContinueLabel,
 			MinDisplayMs: p.MinDisplayMs, SuccessDelayMs: p.SuccessDelayMs,
@@ -288,6 +307,19 @@ func Render(w io.Writer, p *config.Page, d Data) error {
 			ShowElapsed: p.ShowElapsed, ShowPercent: p.ShowPercent,
 			Labels: config.DefaultLabels().Over(p.Labels),
 		},
+	}
+	v.PoW = core.HasPoW(d.Challenge)
+	v.Script.Challenge = d.Challenge
+	if d.Challenge == "" {
+		v.Script.Challenge = core.ChallengePoW
+	}
+	if !v.PoW {
+		v.Script.Difficulty = 0
+	}
+	if core.HasBrowser(d.Challenge) {
+		v.BrowserURL = static + "/browser.js" + scriptVersion()
+		t := core.NewLayoutTask(d.Random)
+		v.Script.Layout = &t
 	}
 	if p.Background == "image" {
 		v.Background = d.Images["background"]

@@ -26,6 +26,9 @@ type Labels struct {
 	HashRateK string `json:"hash_rate_k" yaml:"hash_rate_k"` // "kH/s"
 	HashRateM string `json:"hash_rate_m" yaml:"hash_rate_m"` // "MH/s"
 	MascotAlt string `json:"mascot_alt" yaml:"mascot_alt"`   // alt text of the mascot image
+	// The checkbox a suspicious visitor gets in a browser check.
+	ConfirmLabel   string `json:"confirm_label" yaml:"confirm_label"`
+	ConfirmMessage string `json:"confirm_message" yaml:"confirm_message"`
 	// Errors found by the browser (solver.js).
 	CookiesDisabled string `json:"cookies_disabled" yaml:"cookies_disabled"`
 	BrowserTooOld   string `json:"browser_too_old" yaml:"browser_too_old"`
@@ -42,6 +45,7 @@ type Labels struct {
 	ChallengeWrongClient string `json:"challenge_wrong_client" yaml:"challenge_wrong_client"`
 	ProofWrong           string `json:"proof_wrong" yaml:"proof_wrong"`
 	ChallengeUsed        string `json:"challenge_used" yaml:"challenge_used"`
+	BrowserFailed        string `json:"browser_failed" yaml:"browser_failed"`
 	// Error page messages.
 	UpstreamMissing string `json:"upstream_missing" yaml:"upstream_missing"`
 	UpstreamDown    string `json:"upstream_down" yaml:"upstream_down"`
@@ -61,6 +65,9 @@ func DefaultLabels() Labels {
 		HashRateM:  "MH/s",
 		MascotAlt:  "Tamamo mascot",
 
+		ConfirmLabel:   "I'm human",
+		ConfirmMessage: "One more step: tick the box to continue.",
+
 		CookiesDisabled: "Cookies are turned off in this browser. Tamamo needs a cookie to remember that you passed the check. Please enable cookies for this site and try again.",
 		BrowserTooOld:   "This browser is too old to run the check. Please update it and try again.",
 		DataMissing:     "The challenge data is missing. Please reload the page.",
@@ -76,6 +83,7 @@ func DefaultLabels() Labels {
 		ChallengeWrongClient: "The challenge was issued to a different browser or network. Please reload the page.",
 		ProofWrong:           "The proof of work is wrong. Please reload the page.",
 		ChallengeUsed:        "This challenge was already used. Please reload the page.",
+		BrowserFailed:        "This browser didn't pass the check. Turn off extensions that change how it identifies itself, or try another browser.",
 
 		UpstreamMissing: "No upstream is configured for this site.",
 		UpstreamDown:    "The site behind Tamamo isn't responding right now. Please try again in a moment.",
@@ -95,6 +103,9 @@ func ruLabels() Labels {
 		HashRateM:  "млн хеш/с",
 		MascotAlt:  "Талисман Tamamo",
 
+		ConfirmLabel:   "Я человек",
+		ConfirmMessage: "Ещё один шаг: отметьте поле, чтобы продолжить.",
+
 		CookiesDisabled: "В этом браузере отключены cookies. Tamamo нужен cookie, чтобы запомнить, что вы прошли проверку. Включите cookies для этого сайта и попробуйте ещё раз.",
 		BrowserTooOld:   "Этот браузер слишком старый для проверки. Обновите его и попробуйте ещё раз.",
 		DataMissing:     "Не хватает данных проверки. Перезагрузите страницу.",
@@ -110,6 +121,7 @@ func ruLabels() Labels {
 		ChallengeWrongClient: "Проверка выдана другому браузеру или сети. Перезагрузите страницу.",
 		ProofWrong:           "Решение proof-of-work неверно. Перезагрузите страницу.",
 		ChallengeUsed:        "Эта проверка уже использована. Перезагрузите страницу.",
+		BrowserFailed:        "Этот браузер не прошёл проверку. Отключите расширения, которые меняют данные браузера, или попробуйте другой браузер.",
 
 		UpstreamMissing: "Для этого сайта не настроен сервер назначения.",
 		UpstreamDown:    "Сайт за Tamamo сейчас не отвечает. Попробуйте ещё раз чуть позже.",
@@ -129,6 +141,9 @@ func ukLabels() Labels {
 		HashRateM:  "млн хеш/с",
 		MascotAlt:  "Талісман Tamamo",
 
+		ConfirmLabel:   "Я людина",
+		ConfirmMessage: "Ще один крок: позначте поле, щоб продовжити.",
+
 		CookiesDisabled: "У цьому браузері вимкнено cookies. Tamamo потрібен cookie, щоб запам'ятати, що ви пройшли перевірку. Увімкніть cookies для цього сайту та спробуйте ще раз.",
 		BrowserTooOld:   "Цей браузер застарий для перевірки. Оновіть його та спробуйте ще раз.",
 		DataMissing:     "Бракує даних перевірки. Перезавантажте сторінку.",
@@ -144,6 +159,7 @@ func ukLabels() Labels {
 		ChallengeWrongClient: "Перевірку видано іншому браузеру або мережі. Перезавантажте сторінку.",
 		ProofWrong:           "Розв'язок proof-of-work неправильний. Перезавантажте сторінку.",
 		ChallengeUsed:        "Цю перевірку вже використано. Перезавантажте сторінку.",
+		BrowserFailed:        "Цей браузер не пройшов перевірку. Вимкніть розширення, які змінюють дані браузера, або спробуйте інший браузер.",
 
 		UpstreamMissing: "Для цього сайту не налаштовано сервер призначення.",
 		UpstreamDown:    "Сайт за Tamamo зараз не відповідає. Спробуйте ще раз трохи згодом.",

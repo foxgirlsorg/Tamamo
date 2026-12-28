@@ -97,7 +97,7 @@ func TestHeadAndMeta(t *testing.T) {
 		`<meta name="generator" content="Tamamo">`,
 		`<meta name="viewport"`,
 		`<link rel="icon" href="/.tamamo/static/mascot/checking.png">`,
-		`<script src="/.tamamo/static/solver.js" defer>`,
+		`<script src="/.tamamo/static/solver.js` + scriptVersion() + `" defer>`,
 		`<noscript>`,
 		p.NoScript,
 		`--tm-accent:#de6161;`,
@@ -108,7 +108,7 @@ func TestHeadAndMeta(t *testing.T) {
 		}
 	}
 	d := scriptData(t, html)
-	if d["worker_url"] != "/.tamamo/static/worker.js" || d["verify_url"] != "/.tamamo/api/verify" {
+	if d["worker_url"] != "/.tamamo/static/worker.js"+scriptVersion() || d["verify_url"] != "/.tamamo/api/verify" {
 		t.Errorf("urls: %v %v", d["worker_url"], d["verify_url"])
 	}
 	if d["redirect"] != "/wiki?x=1" || d["token"] != "tok" || d["random"] != "abc123" || d["difficulty"] != float64(4) {

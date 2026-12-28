@@ -26,8 +26,8 @@ const (
 	KindAllow     = "allow"     // allowed by a rule or the default, proxied
 	KindChallenge = "challenge" // challenge page served
 	KindBlock     = "block"     // denied page served
-	KindSolve     = "solve"     // proof of work accepted
-	KindFail      = "fail"      // proof of work rejected
+	KindSolve     = "solve"     // check passed
+	KindFail      = "fail"      // check failed
 )
 
 const (

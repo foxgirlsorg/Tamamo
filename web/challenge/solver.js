@@ -2,7 +2,7 @@
  * Tamamo challenge page logic. Plain ES2017, no dependencies.
  *
  * Reads #tm-data, solves the proof-of-work in Web Workers (main-thread
- * fallback), posts the answer to the verify endpoint and redirects.
+ * fallback) and/or runs the browser check (browser.js), posts the answer to the verify endpoint and redirects.
  * In preview mode (admin live preview) it never posts or redirects; the parent
  * window can switch states with
  *   iframe.contentWindow.postMessage({type: 'tamamo-preview-state', state: 'success'}, '*')
@@ -31,6 +31,7 @@
     data_missing: 'The challenge data is missing. Please reload the page.',
     solver_failed: 'The check could not run in this browser ({error}). Please reload the page.',
     too_many_attempts: 'Too many attempts. Please wait a minute, then try again.',
+    confirm_message: 'One more step: tick the box to continue.',
     network_error: 'Could not reach the server. Check your connection and try again.',
     server_rejected: 'The server rejected the check (HTTP {status}).'
   };
@@ -165,7 +166,10 @@
     percent: $('tm-s-percent'),
     actions: $('tm-actions'),
     retry: $('tm-retry'),
-    cont: $('tm-continue')
+    cont: $('tm-continue'),
+    work: $('tm-work'),
+    confirm: $('tm-confirm'),
+    confirmBox: $('tm-confirm-box')
   };
 
   var current = el.body ? el.body.getAttribute('data-state') : 'checking';
@@ -209,6 +213,8 @@
     if (el.retry) el.retry.hidden = !showRetry;
     if (el.cont) el.cont.hidden = !showCont;
     if (el.actions) el.actions.hidden = !(showRetry || showCont);
+    if (el.confirm) el.confirm.hidden = true;
+    if (el.work) el.work.hidden = false;
 
     if (state === 'success') setProgress(1);
     else if (state === 'checking') setProgress(0);
@@ -388,7 +394,31 @@
       fail(label('data_missing'));
       return;
     }
-    var difficulty = Math.max(1, Math.min(8, D.difficulty | 0));
+    var kinds = String(D.challenge || 'pow').split('+');
+    var wantPoW = kinds.indexOf('pow') >= 0, wantBrowser = kinds.indexOf('browser') >= 0;
+    if (wantBrowser && !window.TamamoBrowser) {
+      fail(label('solver_failed', { error: 'browser.js' }));
+      return;
+    }
+    // Both run at the same time; the answer goes out when the last is done.
+    var start = now(), answer = {}, waiting = (wantPoW ? 1 : 0) + (wantBrowser ? 1 : 0);
+    function done() {
+      if (--waiting > 0) return;
+      var elapsed = Math.round(now() - start);
+      setProgress(0.95);
+      verify(D.token, answer, elapsed);
+    }
+    if (wantBrowser) {
+      if (!wantPoW) setProgress(0.5);
+      window.TamamoBrowser.collect(D.layout, D.worker_url, function (report) { answer.browser = report; done(); });
+    }
+    if (wantPoW) puzzle(D.random, D.difficulty, function (nonce) { answer.nonce = nonce; done(); });
+  }
+
+  // puzzle solves one proof of work, showing progress; found(nonce) on
+  // success, the error state otherwise.
+  function puzzle(random, level, found) {
+    var difficulty = Math.max(1, Math.min(8, level | 0));
     var start = now(), hashes = 0, rate = 0, lastT = start, lastH = 0;
 
     ticker = setInterval(function () {
@@ -404,27 +434,54 @@
       setStats(rate, t - start);
     }, 100);
 
-    solve(D.random, difficulty, function (h) { hashes = h; }, function (err, nonce) {
+    solve(random, difficulty, function (h) { hashes = h; }, function (err, nonce) {
       stopTicker();
       if (err) { fail(label('solver_failed', { error: err.message })); return; }
       var elapsed = Math.round(now() - start);
       setStats(elapsed > 0 ? hashes * 1000 / elapsed : rate, elapsed);
-      setProgress(0.95);
-      verify(nonce, elapsed);
+      found(nonce);
     });
   }
 
-  function verify(nonce, elapsed) {
+  // askConfirm shows the checkbox. Ticking it solves one more puzzle.
+  function askConfirm(step, before) {
+    if (!el.confirm || !el.confirmBox) { fail(label('data_missing')); return; }
+    var text = label('confirm_message');
+    if (el.message) el.message.textContent = text;
+    if (el.live) el.live.textContent = text;
+    el.work.hidden = true;
+    el.confirmBox.checked = false;
+    el.confirm.hidden = false;
+    // The click may land on the label's text; browsers differ in whether the
+    // click they pass on to the box counts as the visitor's own.
+    var trusted = false;
+    el.confirm.addEventListener('click', function (ev) { if (ev.isTrusted) trusted = true; });
+    el.confirmBox.addEventListener('change', function onChange() {
+      el.confirmBox.removeEventListener('change', onChange);
+      var start = now();
+      setState('checking', null, false);
+      if (el.diff) el.diff.textContent = String(step.difficulty);
+      puzzle(step.random, step.difficulty, function (nonce) {
+        setProgress(0.95);
+        verify(step.token, { nonce: nonce, trusted: trusted }, before + Math.round(now() - start));
+      });
+    });
+  }
+
+  function verify(token, answer, elapsed) {
+    var body = { token: token, elapsed_ms: elapsed, redirect: D.redirect };
+    Object.keys(answer).forEach(function (k) { body[k] = answer[k]; });
     fetch(D.verify_url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ token: D.token, nonce: nonce, elapsed_ms: elapsed, redirect: D.redirect })
+      body: JSON.stringify(body)
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (body) {
         return { status: res.status, ok: res.ok, body: body || {} };
       });
     }).then(function (r) {
+      if (r.ok && r.body.confirm) { askConfirm(r.body.confirm, elapsed); return; }
       var wait = Math.max(0, (D.min_display_ms || 0) - (now() - pageStart));
       setTimeout(function () {
         if (r.ok && r.body.ok) { succeed(r.body.redirect || D.redirect); return; }

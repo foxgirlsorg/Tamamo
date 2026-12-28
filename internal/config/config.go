@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/foxgirlsorg/tamamo/internal/checks"
+	"github.com/foxgirlsorg/tamamo/internal/core"
 )
 
 // Actions a rule (or the default) can take.
@@ -84,7 +85,10 @@ type ServerConfig struct {
 }
 
 type Protection struct {
-	Enabled          bool   `json:"enabled" yaml:"enabled"`
+	Enabled bool `json:"enabled" yaml:"enabled"`
+	// Challenge is what a checked visitor has to pass: "pow", "browser" or
+	// "pow+browser" (see core.ParseChallenge).
+	Challenge        string `json:"challenge" yaml:"challenge"`
 	Difficulty       int    `json:"difficulty" yaml:"difficulty"`
 	DefaultAction    string `json:"default_action" yaml:"default_action"`
 	PassHours        int    `json:"pass_hours" yaml:"pass_hours"`
@@ -198,10 +202,12 @@ type Match struct {
 }
 
 type Rule struct {
-	ID         string `json:"id" yaml:"-"` // derived from Name, see SlugID
-	Name       string `json:"name" yaml:"name"`
-	Enabled    bool   `json:"enabled" yaml:"enabled"`
-	Action     string `json:"action" yaml:"action"`
+	ID      string `json:"id" yaml:"-"` // derived from Name, see SlugID
+	Name    string `json:"name" yaml:"name"`
+	Enabled bool   `json:"enabled" yaml:"enabled"`
+	Action  string `json:"action" yaml:"action"`
+	// Challenge replaces the site's protection.challenge; "" keeps it.
+	Challenge  string `json:"challenge" yaml:"challenge"`
 	Difficulty int    `json:"difficulty" yaml:"difficulty"`
 	Match      Match  `json:"match" yaml:"match"`
 	Note       string `json:"note" yaml:"note"`
@@ -585,6 +591,11 @@ func validateRules(rules []Rule) error {
 		r := &rules[i]
 		r.ID = uniqueID(SlugID(r.Name, "rule"), ids)
 		r.Difficulty = clamp(r.Difficulty, 0, 8)
+		c, ok := core.ParseChallenge(r.Challenge)
+		if !ok {
+			return fmt.Errorf("rule %q: %s", r.Name, badChallenge(r.Challenge))
+		}
+		r.Challenge = c
 	}
 	return nil
 }
@@ -625,7 +636,19 @@ func uniqueID(base string, taken map[string]bool) string {
 	return id
 }
 
+func badChallenge(v string) string {
+	return fmt.Sprintf("challenge %q must be pow, browser or pow+browser", v)
+}
+
 func validateProtection(p *Protection) error {
+	c, ok := core.ParseChallenge(p.Challenge)
+	if !ok {
+		return errors.New(badChallenge(p.Challenge))
+	}
+	if c == "" {
+		c = core.ChallengePoW
+	}
+	p.Challenge = c
 	p.Difficulty = clamp(p.Difficulty, 1, 8)
 	if !oneOf(p.DefaultAction, ActionAllow, ActionChallenge, ActionBlock) {
 		p.DefaultAction = ActionChallenge

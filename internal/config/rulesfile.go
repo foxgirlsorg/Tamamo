@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/foxgirlsorg/tamamo/internal/core"
 	"gopkg.in/yaml.v3"
 )
 
@@ -74,6 +75,9 @@ func ruleNode(r *Rule) *yaml.Node {
 	m := mapNode()
 	addPair(m, "name", strNode(r.Name))
 	addPair(m, "action", strNode(r.Action))
+	if r.Challenge != "" {
+		addPair(m, "challenge", strNode(r.Challenge))
+	}
 	if r.Difficulty > 0 {
 		addPair(m, "difficulty", intNode(r.Difficulty))
 	}
@@ -272,6 +276,18 @@ func parseAction(n *yaml.Node) (string, error) {
 	return "", errAt(n, "action %q must be allow, challenge or block", v)
 }
 
+func challengeValue(n *yaml.Node) (string, error) {
+	v, err := scalar(n, "challenge")
+	if err != nil {
+		return "", err
+	}
+	c, ok := core.ParseChallenge(v)
+	if !ok {
+		return "", errAt(n, "%s", badChallenge(v))
+	}
+	return c, nil
+}
+
 func headerMap(n *yaml.Node, regex bool) ([]HeaderMatch, error) {
 	var out []HeaderMatch
 	add := func(name, pattern string) {
@@ -355,15 +371,23 @@ func parseRule(n *yaml.Node) (Rule, error) {
 			hasAction = true
 		case "difficulty":
 			r.Difficulty, err = intValue(v, "difficulty")
-		case "challenge": // challenge: {difficulty: 4, algorithm: fast}
+		case "challenge": // challenge: browser, or {difficulty: 4, algorithm: fast}
+			if v.Kind == yaml.ScalarNode {
+				r.Challenge, err = challengeValue(v)
+				break
+			}
 			if v.Kind != yaml.MappingNode {
-				return r, errAt(v, "challenge must contain difficulty, like {difficulty: 4}")
+				return r, errAt(v, "challenge must be pow, browser or pow+browser")
 			}
 			for j := 0; j+1 < len(v.Content); j += 2 {
-				if ck := deref(v.Content[j]); ck.Value == "difficulty" {
-					if r.Difficulty, err = intValue(deref(v.Content[j+1]), "difficulty"); err != nil {
-						return r, err
-					}
+				switch ck, cv := deref(v.Content[j]), deref(v.Content[j+1]); ck.Value {
+				case "difficulty":
+					r.Difficulty, err = intValue(cv, "difficulty")
+				case "type":
+					r.Challenge, err = challengeValue(cv)
+				}
+				if err != nil {
+					return r, err
 				}
 			}
 		case "paths":

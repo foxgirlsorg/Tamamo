@@ -24,6 +24,7 @@ This repo is the Go backend. It runs on its own. The admin web UI is an optional
 
 - **One static binary** and one container, with SQLite for statistics
 - **SHA-256 proof of work** solved in the browser, usually in well under a second
+- **Browser check** that runs on your server alone, on its own or together with the puzzle; only suspicious visitors see a checkbox
 - **Plain rules**: allow, check or block by path, user agent, IP, method, host or header
 - **Multiple sites** from one instance, each with its own target, rules and checking page
 - **Your own checking page**: texts, colours, layout, mascot, background and translations

@@ -24,6 +24,7 @@ var fileComments = map[string]string{
 
 	"protection":                         "How visitors are checked. A site can change any of these for itself.",
 	"protection.enabled":                 "false lets every request through without a check.",
+	"protection.challenge":               "What a visitor has to pass: pow (a hash puzzle), browser (checks that it\nis a real browser; only suspicious visitors get a checkbox) or\npow+browser (both at once).",
 	"protection.difficulty":              "Work per check, 1-8. Each step is about 16 times more work;\n4 takes a phone well under a second.",
 	"protection.default_action":          "What happens to requests no rule matches: allow, challenge or block.",
 	"protection.pass_hours":              "How long a passed check lasts, in hours (168 = a week).",
@@ -46,6 +47,7 @@ var fileComments = map[string]string{
 
 	"rules": `Rules, checked top to bottom; the first one that matches decides.
   action: allow | challenge | block
+  challenge: pow, browser or pow+browser (leave out for the usual one)
   difficulty: harder or easier check for this rule (0 = the usual one)
   enabled: false switches a rule off without deleting it
   verify: true checks that a crawler named in the user agent really comes

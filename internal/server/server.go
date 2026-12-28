@@ -72,7 +72,8 @@ type Server struct {
 	proxies *proxyCache
 	used    *usedSet
 	fails   *failLimiter
-	bans    *banList // clients banned by the honeypot
+	asks    *failLimiter // checking pages shown, for the browser check
+	bans    *banList     // clients banned by the honeypot
 	now     func() time.Time
 
 	bots       *checks.BotVerifier
@@ -93,6 +94,17 @@ type derived struct {
 	core    map[*config.Protection]*siteChecks // built-in checks per protection section
 }
 
+// trustedProxy reports whether ip is one of server.trusted_proxies. Then it
+// stands for everyone behind the proxy, not for one visitor.
+func (d *derived) trustedProxy(ip netip.Addr) bool {
+	for _, pf := range d.trusted {
+		if pf.Contains(ip.Unmap()) {
+			return true
+		}
+	}
+	return false
+}
+
 // New creates the handler.
 func New(mgr *config.Manager, st *stats.Stats, as *assets.Store) *Server {
 	static, err := fs.Sub(web.FS, "challenge")
@@ -107,6 +119,7 @@ func New(mgr *config.Manager, st *stats.Stats, as *assets.Store) *Server {
 		proxies: newProxyCache(),
 		used:    newUsedSet(),
 		fails:   newFailLimiter(),
+		asks:    newFailLimiter(),
 		bans:    newBanList(),
 		now:     time.Now,
 		bots:    checks.NewBotVerifier(nil),
@@ -170,7 +183,7 @@ const (
 	outAllow     = "allow"     // a rule or the default lets it through
 	outPass      = "pass"      // a valid pass cookie lets it through
 	outBlock     = "block"     // refused
-	outChallenge = "challenge" // proof of work needed
+	outChallenge = "challenge" // a check is needed
 )
 
 // decision is what Tamamo wants to do with one request.
@@ -180,6 +193,7 @@ type decision struct {
 	d          *derived
 	ip         netip.Addr
 	bind       string
+	challenge  string // what a challenge asks for, see core.ParseChallenge
 	difficulty int
 	method     string
 	uri        string          // request URI (path + query) the decision is about
@@ -250,13 +264,16 @@ func (s *Server) decide(r *http.Request, method, uri string) *decision {
 		dc.ev.Rule = "cors preflight"
 		return dc
 	}
-	action, difficulty := p.DefaultAction, p.Difficulty
+	action, challenge, difficulty := p.DefaultAction, p.Challenge, p.Difficulty
 	// Bypass headers, the rate limit, webhooks and modules run first; the
 	// first one with an opinion decides.
 	md, label, decided := s.runChecks(r, d, site, dc.req)
 	if decided {
 		action = md.Action
 		dc.ev.Rule = label
+		if md.Challenge != "" {
+			challenge = md.Challenge
+		}
 		if md.Difficulty > 0 {
 			difficulty = md.Difficulty
 		}
@@ -276,22 +293,40 @@ func (s *Server) decide(r *http.Request, method, uri string) *decision {
 			}
 			return rule.Action
 		}
+		ruleAsks := func(rule *config.Rule) (string, int) {
+			c, n := p.Challenge, p.Difficulty
+			if rule != nil && rule.Challenge != "" {
+				c = rule.Challenge
+			}
+			if rule != nil && rule.Difficulty > 0 {
+				n = rule.Difficulty
+			}
+			return c, n
+		}
+		var also *config.Rule // the other reading's rule, when both ask for a check
+		both := false
 		// A path with encoded slashes or dot segments can be read two ways,
 		// and the upstream may not read it the way the rules did. Match the
 		// other reading too and keep the stricter outcome, so such a path
 		// can't borrow an allow rule meant for a different page.
 		if lit := literalPath(uri); lit != path {
 			rr.Path = lit
-			if other := site.Rules.Match(rr); actionRank(ruleAction(other)) > actionRank(ruleAction(rule)) {
+			other := site.Rules.Match(rr)
+			switch {
+			case actionRank(ruleAction(other)) > actionRank(ruleAction(rule)):
 				rule = other
+			case ruleAction(rule) == config.ActionChallenge && ruleAction(other) == config.ActionChallenge:
+				also, both = other, true
 			}
+		}
+		challenge, difficulty = ruleAsks(rule)
+		if both { // ask for everything either rule wants
+			c, n := ruleAsks(also)
+			challenge, difficulty = core.CombineChallenges(challenge, c), max(difficulty, n)
 		}
 		if rule != nil {
 			action = rule.Action
 			dc.ev.Rule = rule.Name
-			if rule.Difficulty > 0 {
-				difficulty = rule.Difficulty
-			}
 			if rule.Verify {
 				name, verdict, err := s.crawlers.Check(r.Context(), d.cfg.Crawlers.Lists, rr.UserAgent, ip, d.cfg.Crawlers.DNSOff...)
 				switch {
@@ -306,7 +341,7 @@ func (s *Server) decide(r *http.Request, method, uri string) *decision {
 			}
 		}
 	}
-	dc.difficulty = difficulty
+	dc.challenge, dc.difficulty = challenge, difficulty
 	switch action {
 	case config.ActionBlock:
 		dc.outcome = outBlock
@@ -332,10 +367,8 @@ func (s *Server) honeypot(dc *decision, path, uri string) bool {
 	if !ip.IsValid() {
 		return false
 	}
-	for _, pf := range dc.d.trusted {
-		if pf.Contains(ip.Unmap()) {
-			return false
-		}
+	if dc.d.trustedProxy(ip) {
+		return false
 	}
 	now := s.now()
 	if s.bans.banned(ip, now) {
@@ -354,8 +387,24 @@ func (s *Server) honeypot(dc *decision, path, uri string) bool {
 	return true
 }
 
+// heldPass returns the visitor's valid pass for this site from the cookies: not
+// expired and bound to this client. With several, it returns the strongest.
+// ok is false when there is none.
+func heldPass(d *derived, site *config.SiteView, bind string, r *http.Request, now int64) (best core.PassClaims, ok bool) {
+	for _, c := range r.CookiesNamed(site.Protection.CookieName) {
+		var pc core.PassClaims
+		if d.pass.Verify(c.Value, &pc) != nil || pc.X || pc.E <= now || pc.S != site.ID || pc.B != bind {
+			continue
+		}
+		if !ok || pc.Satisfies(best.T, best.D) {
+			best, ok = pc, true
+		}
+	}
+	return best, ok
+}
+
 // validPass reports whether the request carries an unexpired pass cookie for
-// this site, bound to this client, for at least the required difficulty.
+// this site, bound to this client, that proves everything required.
 func (s *Server) validPass(dc *decision, r *http.Request) bool {
 	now := s.now().Unix()
 	for _, c := range r.CookiesNamed(dc.site.Protection.CookieName) {
@@ -363,7 +412,7 @@ func (s *Server) validPass(dc *decision, r *http.Request) bool {
 		if dc.d.pass.Verify(c.Value, &pc) != nil {
 			continue
 		}
-		if !pc.X && pc.E > now && pc.S == dc.site.ID && pc.B == dc.bind && pc.D >= dc.difficulty {
+		if !pc.X && pc.E > now && pc.S == dc.site.ID && pc.B == dc.bind && pc.Satisfies(dc.challenge, dc.difficulty) {
 			return true
 		}
 	}
@@ -373,7 +422,7 @@ func (s *Server) validPass(dc *decision, r *http.Request) bool {
 	// A pass earned on a site this one trusts, sent by the page's script.
 	for _, v := range r.Header.Values(PassHeader) {
 		var pc core.PassClaims
-		if dc.d.pass.Verify(strings.TrimSpace(v), &pc) != nil || !pc.X || pc.E <= now || pc.D < dc.difficulty {
+		if dc.d.pass.Verify(strings.TrimSpace(v), &pc) != nil || !pc.X || pc.E <= now || !pc.Satisfies(dc.challenge, dc.difficulty) {
 			continue
 		}
 		from := dc.site.Trusts[pc.S]
@@ -594,13 +643,16 @@ func (s *Server) challengeStatus(w http.ResponseWriter, r *http.Request, dc *dec
 		writeJSON(w, r, http.StatusForbidden, map[string]string{"error": "challenge_required"})
 		return
 	}
-	claims := core.ChallengeClaims{
-		R: core.NewRandom(),
-		D: dc.difficulty,
-		E: s.now().Add(time.Duration(dc.site.Protection.ChallengeMinutes) * time.Minute).Unix(),
-		B: dc.bind,
-		S: dc.site.ID,
+	now := s.now()
+	s.asks.fail(dc.ip, now)
+	// The new pass replaces the one the visitor has, so ask for what that one
+	// proves too. Otherwise two pages with different needs would take turns
+	// asking for a check.
+	challenge, difficulty := dc.challenge, dc.difficulty
+	if held, ok := heldPass(dc.d, dc.site, dc.bind, r, now.Unix()); ok {
+		challenge, difficulty = core.CombineChallenges(challenge, held.T), max(difficulty, held.D)
 	}
+	claims := s.newChallenge(dc.site, challenge, difficulty, dc.bind)
 	redirect := "/"
 	if dc.method == http.MethodGet || dc.method == http.MethodHead {
 		redirect = safeRedirect(dc.uri)
@@ -609,9 +661,28 @@ func (s *Server) challengeStatus(w http.ResponseWriter, r *http.Request, dc *dec
 		State:      "checking",
 		Token:      dc.d.chal.Sign(claims),
 		Random:     claims.R,
-		Difficulty: dc.difficulty,
+		Challenge:  challenge,
+		Difficulty: claims.D,
 		Redirect:   redirect,
 	})
+}
+
+// newChallenge returns the claims of a fresh challenge.
+func (s *Server) newChallenge(site *config.SiteView, challenge string, difficulty int, bind string) core.ChallengeClaims {
+	now := s.now()
+	c := core.ChallengeClaims{
+		R: core.NewRandom(),
+		D: difficulty,
+		E: now.Add(time.Duration(site.Protection.ChallengeMinutes) * time.Minute).Unix(),
+		B: bind,
+		S: site.ID,
+		T: challenge,
+		I: now.Unix(),
+	}
+	if !core.HasPoW(challenge) {
+		c.D = 0
+	}
+	return c
 }
 
 // render serves a Tamamo page in the given state, styled with the page

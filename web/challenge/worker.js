@@ -7,6 +7,7 @@
  * back to the main thread when Workers are blocked.
  *
  * Worker protocol
+ *   in:  {probe: true}  answered with {type: "probe", ...} (browser.js)
  *   in:  {random: string, difficulty: 1..8, start: int, step: int}
  *   out: {type: "progress", hashes: n}
  *        {type: "found", nonce: "123", hash: "000a...", hashes: n}
@@ -195,6 +196,14 @@
   if (isWorker) {
     self.onmessage = function (ev) {
       var m = ev.data || {};
+      if (m.probe) {
+        var nav = self.navigator || {};
+        self.postMessage({
+          type: 'probe', user_agent: String(nav.userAgent || ''), language: String(nav.language || ''),
+          webdriver: nav.webdriver === true
+        });
+        return;
+      }
       try {
         var s = new Search(m.random, m.difficulty, m.start, m.step);
         var pending = 0, last = Date.now();

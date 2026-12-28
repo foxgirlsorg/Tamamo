@@ -10,6 +10,7 @@ import (
 
 	"github.com/foxgirlsorg/tamamo/internal/checks"
 	"github.com/foxgirlsorg/tamamo/internal/config"
+	"github.com/foxgirlsorg/tamamo/internal/core"
 	"github.com/foxgirlsorg/tamamo/internal/modules"
 	"github.com/foxgirlsorg/tamamo/internal/page"
 	"github.com/foxgirlsorg/tamamo/internal/stats"
@@ -180,6 +181,11 @@ func settle(md module.Decision, err error, onError, kind, name string) (module.D
 	if md.Difficulty < 0 || md.Difficulty > 8 {
 		md.Difficulty = 0
 	}
+	c, known := core.ParseChallenge(md.Challenge)
+	if !known {
+		slog.Warn(kind+" asked for an unknown challenge; using the site's", "name", name, "challenge", md.Challenge)
+	}
+	md.Challenge = c
 	return md, true
 }
 

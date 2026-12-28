@@ -1,6 +1,9 @@
 package config
 
-import "github.com/foxgirlsorg/tamamo/internal/checks"
+import (
+	"github.com/foxgirlsorg/tamamo/internal/checks"
+	"github.com/foxgirlsorg/tamamo/internal/core"
+)
 
 // Defaults returns a working configuration for a fresh install.
 func Defaults() *Config {
@@ -17,6 +20,7 @@ func Defaults() *Config {
 		Modules: []ModuleConfig{},
 		Protection: Protection{
 			Enabled:          true,
+			Challenge:        core.ChallengePoW,
 			Difficulty:       4,
 			DefaultAction:    ActionChallenge,
 			PassHours:        24 * 7,

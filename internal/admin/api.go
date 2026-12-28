@@ -16,6 +16,7 @@ import (
 	"github.com/foxgirlsorg/tamamo/internal/assets"
 	"github.com/foxgirlsorg/tamamo/internal/checks"
 	"github.com/foxgirlsorg/tamamo/internal/config"
+	"github.com/foxgirlsorg/tamamo/internal/core"
 	chpage "github.com/foxgirlsorg/tamamo/internal/page"
 	"github.com/foxgirlsorg/tamamo/internal/server"
 	"github.com/foxgirlsorg/tamamo/internal/stats"
@@ -291,13 +292,20 @@ func (h *handler) preview(w http.ResponseWriter, r *http.Request, _ ctxSession) 
 		images = h.o.Assets.URLs("/assets/img")
 		mascotCredit = chpage.DefaultMascots(h.o.Assets.Custom())
 	}
+	prot := &cfg.Protection
+	for i := range cfg.Sites {
+		if st := &cfg.Sites[i]; st.ID == site && st.OwnProtection {
+			prot = &st.Protection
+		}
+	}
 	data := chpage.Data{
 		State:        req.State,
 		Host:         host,
 		Preview:      true,
 		Token:        randomHex(16),
 		Random:       randomHex(16),
-		Difficulty:   cfg.Protection.Difficulty,
+		Challenge:    prot.Challenge,
+		Difficulty:   prot.Difficulty,
 		Redirect:     "/",
 		VerifyURL:    "",
 		StaticURL:    "/assets/challenge",
@@ -454,6 +462,7 @@ type testRule struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	Action     string `json:"action"`
+	Challenge  string `json:"challenge"`
 	Difficulty int    `json:"difficulty"`
 }
 
@@ -509,11 +518,14 @@ func (h *handler) testRule(w http.ResponseWriter, r *http.Request, _ ctxSession)
 	out := map[string]any{"rule": nil, "site": map[string]string{"id": site.ID, "name": site.Name}}
 	action := prot.DefaultAction
 	reason := fmt.Sprintf("No rule of %s matched, so its default action applies.", site.Name)
-	difficulty := prot.Difficulty
+	challenge, difficulty := prot.Challenge, prot.Difficulty
 	if rule != nil {
-		out["rule"] = testRule{ID: rule.ID, Name: rule.Name, Action: rule.Action, Difficulty: rule.Difficulty}
+		out["rule"] = testRule{ID: rule.ID, Name: rule.Name, Action: rule.Action, Challenge: rule.Challenge, Difficulty: rule.Difficulty}
 		action = rule.Action
 		reason = fmt.Sprintf("Rule %q is the first enabled rule of %s that matches.", rule.Name, site.Name)
+		if rule.Challenge != "" {
+			challenge = rule.Challenge
+		}
 		if rule.Difficulty > 0 {
 			difficulty = rule.Difficulty
 		}
@@ -543,8 +555,12 @@ func (h *handler) testRule(w http.ResponseWriter, r *http.Request, _ ctxSession)
 		reason = fmt.Sprintf("Protection is switched off for %s, so every request goes straight through.", site.Name)
 	}
 	if action != config.ActionChallenge {
+		challenge = ""
+	}
+	if challenge == "" || !core.HasPoW(challenge) {
 		difficulty = 0
 	}
+	out["challenge"] = challenge
 	out["action"] = action
 	out["difficulty"] = difficulty
 	out["reason"] = reason
