@@ -46,6 +46,10 @@ fi
 
 name_of() { case "${1,,}" in */tamamo-webui) echo "Web UI" ;; *) echo "Tamamo" ;; esac; }
 
+# Highlights: this version's section of CHANGELOG.md.
+awk -v head="## $tag " 'index($0, head) == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md 2>/dev/null || true
+echo
+
 cat <<EOF
 ## Containers
 
