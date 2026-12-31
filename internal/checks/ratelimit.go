@@ -10,6 +10,7 @@ type rlBucket struct {
 	start time.Time // start of the current window
 	cur   int       // requests in the current window
 	prev  int       // requests in the previous window
+	over  int       // refused requests in the current window
 }
 
 // RateLimit is a sliding-window counter per client network: the estimate is
@@ -50,8 +51,15 @@ func (rl *RateLimit) key(ip netip.Addr) netip.Prefix {
 // Over counts a request from ip and reports whether it is past the limit.
 // Requests past the limit are not counted, and unknown addresses never are.
 func (rl *RateLimit) Over(ip netip.Addr) bool {
+	over, _ := rl.Hit(ip)
+	return over
+}
+
+// Hit is Over that also returns how many requests from ip were refused in the
+// current window, this one included.
+func (rl *RateLimit) Hit(ip netip.Addr) (over bool, refused int) {
 	if !ip.IsValid() {
-		return false
+		return false, 0
 	}
 	k := rl.key(ip)
 	now := rl.now()
@@ -73,16 +81,17 @@ func (rl *RateLimit) Over(ip netip.Addr) bool {
 		} else {
 			b.prev = 0
 		}
-		b.cur = 0
+		b.cur, b.over = 0, 0
 		b.start = b.start.Add(time.Duration(n) * rl.window)
 	}
 	overlap := 1 - float64(now.Sub(b.start))/float64(rl.window)
 	estimate := float64(b.prev)*overlap + float64(b.cur)
 	if estimate >= float64(rl.limit) {
-		return true
+		b.over++
+		return true, b.over
 	}
 	b.cur++
-	return false
+	return false, 0
 }
 
 // evict drops buckets that no longer matter; if the map is still full (many

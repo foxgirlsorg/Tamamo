@@ -523,6 +523,9 @@ func (h *handler) testRule(w http.ResponseWriter, r *http.Request, _ ctxSession)
 		out["rule"] = testRule{ID: rule.ID, Name: rule.Name, Action: rule.Action, Challenge: rule.Challenge, Difficulty: rule.Difficulty}
 		action = rule.Action
 		reason = fmt.Sprintf("Rule %q is the first enabled rule of %s that matches.", rule.Name, site.Name)
+		if l := rule.Limit; l.Requests > 0 {
+			reason += fmt.Sprintf(" It allows each address %d requests in %ds.", l.Requests, l.WindowSeconds)
+		}
 		if rule.Challenge != "" {
 			challenge = rule.Challenge
 		}

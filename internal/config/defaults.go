@@ -41,6 +41,8 @@ func Defaults() *Config {
 				Action:        ActionBlock,
 				IPv6Prefix:    64,
 				MaxIPs:        100000,
+				Paths:         []PathLimit{},
+				BanAfter:      10,
 			},
 			Webhooks: []Webhook{},
 		},

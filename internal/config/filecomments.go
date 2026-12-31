@@ -42,7 +42,7 @@ var fileComments = map[string]string{
 	"protection.honeypot": "Trap pages no real visitor opens. Whoever opens one is banned by IP\naddress on every site with the honeypot on, for ban_hours (0 = as long as\na pass, pass_hours). Patterns as in rules, e.g.\n  {enabled: true, paths: [/wp-login.php, /.env], ban_hours: 0}",
 
 	"protection.bypass_headers": "Requests carrying one of these secret headers skip every check, e.g. an\nuptime monitor:\n  - {name: Monitor, header: X-Monitor-Token, value: a-long-random-secret}",
-	"protection.rate_limit":     "Limit how many requests one IP address may make. Past the limit the\naction applies: block or challenge.",
+	"protection.rate_limit":     "Limit how many requests one IP address may make. Past the limit the\naction applies: block or challenge. paths adds stricter limits for some\npaths; ban_minutes blocks an address after ban_after refused requests\n(0 = never), e.g.\n  paths: [{path: /login, requests: 10, window_seconds: 60}]",
 	"protection.webhooks":       "Ask your own server about each request before the rules run. It gets a\nJSON POST and answers {\"action\": \"allow\" | \"challenge\" | \"block\" | \"\"}.\n  - {name: Reputation, enabled: true, url: http://checker:9000/check}",
 
 	"rules": `Rules, checked top to bottom; the first one that matches decides.
@@ -52,6 +52,7 @@ var fileComments = map[string]string{
   enabled: false switches a rule off without deleting it
   verify: true checks that a crawler named in the user agent really comes
     from its addresses (see crawlers below); fakes don't get the rule
+  limit: {requests: 10, window_seconds: 60} caps each address on this rule
 A rule matches when all of its conditions match; within one condition
 any entry may match. Conditions: paths, user_agents, ips (or ranges),
 methods, hosts and headers ({Header-Name: pattern}).

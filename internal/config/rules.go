@@ -46,6 +46,11 @@ func compilePattern(p string, anchored, fold bool) (matcher, error) {
 	return re.MatchString, nil
 }
 
+// PathMatcher compiles a path pattern as rules read it.
+func PathMatcher(pattern string) (func(path string) bool, error) {
+	return compilePattern(pattern, true, false)
+}
+
 func compileList(list []string, anchored, fold bool, what, rule string) ([]matcher, error) {
 	var out []matcher
 	for _, p := range list {

@@ -159,6 +159,28 @@ type RateLimit struct {
 	IPv6Prefix int `json:"ipv6_prefix" yaml:"ipv6_prefix"`
 	// MaxIPs bounds memory use: the most addresses tracked at once.
 	MaxIPs int `json:"max_ips" yaml:"max_ips"`
+	// Paths are further limits for some paths. A request to one of them
+	// counts against that limit and against the one above.
+	Paths []PathLimit `json:"paths" yaml:"paths"`
+	// BanMinutes blocks an address that keeps going after the limit for that
+	// long; 0 never bans. BanAfter is how many refused requests within one
+	// window it takes.
+	BanMinutes int `json:"ban_minutes" yaml:"ban_minutes"`
+	BanAfter   int `json:"ban_after" yaml:"ban_after"`
+}
+
+// PathLimit is a limit for the paths matching Path (a pattern as in rules).
+type PathLimit struct {
+	Path          string `json:"path" yaml:"path"`
+	Requests      int    `json:"requests" yaml:"requests"`
+	WindowSeconds int    `json:"window_seconds" yaml:"window_seconds"`
+}
+
+// RuleLimit is how many requests one address may make through a rule. Zero
+// Requests means no limit.
+type RuleLimit struct {
+	Requests      int `json:"requests" yaml:"requests"`
+	WindowSeconds int `json:"window_seconds" yaml:"window_seconds"`
 }
 
 // Webhook asks an HTTP endpoint of yours about each request.
@@ -214,6 +236,9 @@ type Rule struct {
 	// Verify applies the rule to a crawler named in the user agent only when
 	// it connects from that crawler's addresses. See Crawlers.
 	Verify bool `json:"verify" yaml:"verify"`
+	// Limit caps the requests one address may make through this rule. Past
+	// it the rate limit's action applies.
+	Limit RuleLimit `json:"limit" yaml:"limit,omitempty"`
 }
 
 type StateText struct {
@@ -591,6 +616,15 @@ func validateRules(rules []Rule) error {
 		r := &rules[i]
 		r.ID = uniqueID(SlugID(r.Name, "rule"), ids)
 		r.Difficulty = clamp(r.Difficulty, 0, 8)
+		r.Limit.Requests = clamp(r.Limit.Requests, 0, 1_000_000)
+		switch {
+		case r.Limit.Requests == 0:
+			r.Limit.WindowSeconds = 0
+		case r.Limit.WindowSeconds == 0:
+			r.Limit.WindowSeconds = 60
+		default:
+			r.Limit.WindowSeconds = clamp(r.Limit.WindowSeconds, 1, 86400)
+		}
 		c, ok := core.ParseChallenge(r.Challenge)
 		if !ok {
 			return fmt.Errorf("rule %q: %s", r.Name, badChallenge(r.Challenge))
@@ -758,6 +792,31 @@ func validateChecks(p *Protection) error {
 	if !oneOf(rl.Action, ActionBlock, ActionChallenge) {
 		return errors.New("the rate limit's action must be block or challenge")
 	}
+
+	rl.BanMinutes = clamp(rl.BanMinutes, 0, 525600)
+	if rl.BanAfter == 0 {
+		rl.BanAfter = 10
+	}
+	rl.BanAfter = clamp(rl.BanAfter, 1, 10000)
+	paths := []PathLimit{}
+	for _, l := range rl.Paths {
+		if l.Path = strings.TrimSpace(l.Path); l.Path == "" {
+			continue
+		}
+		if _, err := compilePattern(l.Path, true, false); err != nil {
+			return fmt.Errorf("rate limit path %q: %v", l.Path, err)
+		}
+		if l.WindowSeconds == 0 {
+			l.WindowSeconds = 60
+		}
+		l.Requests = clamp(l.Requests, 1, 1_000_000)
+		l.WindowSeconds = clamp(l.WindowSeconds, 1, 86400)
+		paths = append(paths, l)
+	}
+	if len(paths) > 100 {
+		return errors.New("too many rate limit paths (at most 100)")
+	}
+	rl.Paths = paths
 
 	hooks := []Webhook{}
 	names := map[string]bool{}

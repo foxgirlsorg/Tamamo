@@ -84,6 +84,12 @@ func ruleNode(r *Rule) *yaml.Node {
 	if !r.Enabled {
 		addPair(m, "enabled", boolNode(false))
 	}
+	if r.Limit.Requests > 0 {
+		lm := &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle}
+		addPair(lm, "requests", intNode(r.Limit.Requests))
+		addPair(lm, "window_seconds", intNode(r.Limit.WindowSeconds))
+		addPair(m, "limit", lm)
+	}
 	if r.Verify {
 		addPair(m, "verify", boolNode(true))
 	}
@@ -366,6 +372,23 @@ func parseRule(n *yaml.Node) (Rule, error) {
 			r.Enabled, err = boolValue(v, "enabled")
 		case "verify":
 			r.Verify, err = boolValue(v, "verify")
+		case "limit":
+			if v.Kind != yaml.MappingNode {
+				return r, errAt(v, "limit must look like {requests: 10, window_seconds: 60}")
+			}
+			for j := 0; j+1 < len(v.Content); j += 2 {
+				switch lk, lv := deref(v.Content[j]), deref(v.Content[j+1]); lk.Value {
+				case "requests":
+					r.Limit.Requests, err = intValue(lv, "requests")
+				case "window_seconds":
+					r.Limit.WindowSeconds, err = intValue(lv, "window_seconds")
+				default:
+					return r, errAt(lk, "unknown key %q in limit (use requests and window_seconds)", lk.Value)
+				}
+				if err != nil {
+					return r, err
+				}
+			}
 		case "action":
 			r.Action, err = parseAction(v)
 			hasAction = true

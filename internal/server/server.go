@@ -340,6 +340,12 @@ func (s *Server) decide(r *http.Request, method, uri string) *decision {
 				}
 			}
 		}
+		// Rules' own limits. With two readings of the path, both count.
+		for _, lr := range []*config.Rule{rule, also} {
+			if lr != nil && lr.Limit.Requests > 0 && action != config.ActionBlock && s.overRuleLimit(site, lr, ip) {
+				action, dc.ev.Rule = p.RateLimit.Action, "limit "+lr.Name
+			}
+		}
 	}
 	dc.challenge, dc.difficulty = challenge, difficulty
 	switch action {

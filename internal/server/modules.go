@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -30,12 +31,23 @@ const (
 type siteChecks struct {
 	bypass []*checks.Bypass
 	rl     *checks.RateLimit
+	paths  []pathLimit
+	// bans holds who the rate limit has blocked for banFor; nil when it
+	// never bans.
+	bans     *banList
+	banAfter int
+	banFor   time.Duration
 	// botsAction is what a fake search-engine crawler gets, or "" when the
 	// verified bots check is off.
 	botsAction string
 	rlAction   string
 	rlReason   string
 	hooks      []siteHook
+}
+
+type pathLimit struct {
+	match func(string) bool
+	lim   *checks.RateLimit
 }
 
 type siteHook struct {
@@ -61,6 +73,15 @@ func (s *Server) buildChecks(cfg *config.Config) map[*config.Protection]*siteChe
 	defer s.checkMu.Unlock()
 	next := map[string]any{}
 	out := map[*config.Protection]*siteChecks{}
+	limiter := func(key string, requests, window, v6bits, maxIPs int) *checks.RateLimit {
+		lim, _ := s.checkCache[key].(*checks.RateLimit)
+		if lim == nil {
+			lim = checks.NewRateLimit(requests, time.Duration(window)*time.Second, v6bits, maxIPs)
+			lim.SetClock(func() time.Time { return s.now() })
+		}
+		next[key] = lim
+		return lim
+	}
 	build := func(scope string, p *config.Protection) {
 		sc := &siteChecks{}
 		for _, b := range p.BypassHeaders {
@@ -77,13 +98,26 @@ func (s *Server) buildChecks(cfg *config.Config) map[*config.Protection]*siteChe
 		if rl := p.RateLimit; rl.Enabled {
 			kb, _ := json.Marshal(rl)
 			key := "rl\x00" + scope + "\x00" + string(kb)
-			lim, _ := s.checkCache[key].(*checks.RateLimit)
-			if lim == nil {
-				lim = checks.NewRateLimit(rl.Requests, time.Duration(rl.WindowSeconds)*time.Second, rl.IPv6Prefix, rl.MaxIPs)
-				lim.SetClock(func() time.Time { return s.now() })
+			sc.rl = limiter(key, rl.Requests, rl.WindowSeconds, rl.IPv6Prefix, rl.MaxIPs)
+			sc.rlAction = rl.Action
+			for i, l := range rl.Paths {
+				match, err := config.PathMatcher(l.Path)
+				if err != nil {
+					slog.Error("rate limit path skipped", "path", l.Path, "err", err)
+					continue
+				}
+				sc.paths = append(sc.paths, pathLimit{match, limiter(fmt.Sprintf("%s\x00%d", key, i), l.Requests, l.WindowSeconds, rl.IPv6Prefix, rl.MaxIPs)})
 			}
-			next[key] = lim
-			sc.rl, sc.rlAction = lim, rl.Action
+			if rl.BanMinutes > 0 {
+				bk := "ban" + key
+				bans, _ := s.checkCache[bk].(*banList)
+				if bans == nil {
+					bans = newBanList()
+				}
+				next[bk] = bans
+				sc.bans, sc.banAfter = bans, rl.BanAfter
+				sc.banFor = time.Duration(rl.BanMinutes) * time.Minute
+			}
 			sc.rlReason = fmt.Sprintf("more than %d requests in %ds", rl.Requests, rl.WindowSeconds)
 		}
 		for _, w := range p.Webhooks {
@@ -111,8 +145,84 @@ func (s *Server) buildChecks(cfg *config.Config) map[*config.Protection]*siteChe
 			build("site:"+st.ID, &st.Protection)
 		}
 	}
+	// Rule limiters are made on first use (see overRuleLimit). Keep those
+	// whose rule still has the same limit.
+	live := map[string]bool{}
+	mark := func(rules []config.Rule) {
+		for i := range rules {
+			if r := &rules[i]; r.Limit.Requests > 0 {
+				live[ruleLimitKey(r, &cfg.Protection)] = true
+				for j := range cfg.Sites {
+					live[ruleLimitKey(r, &cfg.Sites[j].Protection)] = true
+				}
+			}
+		}
+	}
+	mark(cfg.Rules)
+	for i := range cfg.Sites {
+		mark(cfg.Sites[i].Rules)
+	}
+	for k, v := range s.checkCache {
+		if _, rest, ok := strings.Cut(k, "\x00rule\x00"); ok && live[rest] {
+			next[k] = v
+		}
+	}
 	s.checkCache = next
 	return out
+}
+
+func ruleLimitKey(r *config.Rule, p *config.Protection) string {
+	return fmt.Sprintf("%s\x00%d/%d/%d/%d", r.Name, r.Limit.Requests, r.Limit.WindowSeconds, p.RateLimit.IPv6Prefix, p.RateLimit.MaxIPs)
+}
+
+// overRuleLimit counts a request against the rule's own limit, per site and
+// client address, and reports whether it is past it.
+func (s *Server) overRuleLimit(site *config.SiteView, rule *config.Rule, ip netip.Addr) bool {
+	p := site.Protection
+	key := site.ID + "\x00rule\x00" + ruleLimitKey(rule, p)
+	s.checkMu.Lock()
+	lim, _ := s.checkCache[key].(*checks.RateLimit)
+	if lim == nil {
+		lim = checks.NewRateLimit(rule.Limit.Requests, time.Duration(rule.Limit.WindowSeconds)*time.Second, p.RateLimit.IPv6Prefix, p.RateLimit.MaxIPs)
+		lim.SetClock(func() time.Time { return s.now() })
+		s.checkCache[key] = lim
+	}
+	s.checkMu.Unlock()
+	return lim.Over(ip)
+}
+
+// rateLimit applies the site's rate limit to a request. A client behind no
+// known address, or a trusted proxy, is never banned.
+func (s *Server) rateLimit(d *derived, sc *siteChecks, req *module.Request) (dec module.Decision, label string, ok bool) {
+	ip := req.IP
+	if sc.rl == nil || !ip.IsValid() {
+		return module.Decision{}, "", false
+	}
+	banned := module.Decision{Action: module.Block, Reason: "banned for passing the rate limit"}
+	if sc.bans != nil && sc.bans.banned(ip, s.now()) {
+		return banned, "ratelimit ban", true
+	}
+	over, refused := false, 0
+	// Path limits first: a request they refuse doesn't count in the general
+	// limit.
+	for _, p := range sc.paths {
+		if p.match(req.Path) {
+			if over, refused = p.lim.Hit(ip); over {
+				break
+			}
+		}
+	}
+	if !over {
+		over, refused = sc.rl.Hit(ip)
+	}
+	if !over {
+		return module.Decision{}, "", false
+	}
+	if sc.bans != nil && refused >= sc.banAfter && !d.trustedProxy(ip) {
+		sc.bans.ban(ip, s.now().Add(sc.banFor), s.now())
+		return banned, "ratelimit ban", true
+	}
+	return module.Decision{Action: sc.rlAction, Reason: sc.rlReason}, "ratelimit", true
 }
 
 // runChecks asks everything that runs before the rules about a request:
@@ -138,8 +248,8 @@ func (s *Server) runChecks(r *http.Request, d *derived, site *config.SiteView, r
 				}
 			}
 		}
-		if sc.rl != nil && sc.rl.Over(req.IP) {
-			return module.Decision{Action: sc.rlAction, Reason: sc.rlReason}, "ratelimit", true
+		if dec, label, ok := s.rateLimit(d, sc, req); ok {
+			return dec, label, true
 		}
 		for i := range sc.hooks {
 			h := &sc.hooks[i]
